@@ -1,3 +1,4 @@
+import inspect
 import logging
 import os
 from typing import Any, Dict, Optional
@@ -6,10 +7,67 @@ import json
 import csv
 import uuid
 from pathlib import Path
+from types import FrameType
 from dynapyt.analyses.BaseAnalysis import BaseAnalysis
 from dynapyt.instrument.IIDs import Location
 import traceback
 from filelock import FileLock
+
+
+def _test_name_from_stack() -> Optional[str]:
+    """Find the active test even when its runner is outside the reported trace."""
+    frame: Optional[FrameType] = sys._getframe(1)
+    unittest_case = None
+    while frame is not None:
+        module = frame.f_globals.get("__name__")
+        function = frame.f_code.co_name
+        if module == "_pytest.runner" and function == "runtestprotocol":
+            return frame.f_locals["item"].nodeid
+        if module == "unittest.case" and function == "run" and unittest_case is None:
+            unittest_case = frame.f_locals["self"]
+        frame = frame.f_back
+
+    return unittest_case.id() if unittest_case is not None else None
+
+
+def _project_entry_from_stack(project_root: Path) -> str | Dict[str, Any] | None:
+    frame: Optional[FrameType] = sys._getframe(1)
+    project_frame = None
+    project_path = None
+    main_path = None
+    while frame is not None:
+        code = frame.f_code
+        if not code.co_filename.startswith("<"):
+            path = Path(os.path.abspath(code.co_filename))
+            if path.is_relative_to(project_root):
+                if code.co_flags & inspect.CO_OPTIMIZED:
+                    project_frame = frame
+                    project_path = path
+                elif code.co_name == "<module>" and frame.f_globals.get("__name__") == "__main__":
+                    main_path = str(path)
+        frame = frame.f_back
+
+    if project_frame is None:
+        return main_path
+
+    names, varargs, kwargs, values = inspect.getargvalues(project_frame)
+    names.extend(name for name in (varargs, kwargs) if name is not None)
+    arguments = {}
+    for name in names:
+        if name not in values:
+            arguments[name] = "<unavailable>"
+            continue
+        try:
+            arguments[name] = repr(values[name])
+        except Exception:
+            arguments[name] = "<unrepresentable>"
+
+    code = project_frame.f_code
+    return {
+        "function": getattr(code, "co_qualname", code.co_name),
+        "path": str(project_path),
+        "arguments": arguments,
+    }
 
 
 class BaseDyLinAnalysis(BaseAnalysis):
@@ -45,10 +103,14 @@ class BaseDyLinAnalysis(BaseAnalysis):
         self.number_findings += 1
         stacktrace = "".join(traceback.format_stack(limit=self.stack_levels))
         location = self.iid_to_location(filename, iid)
-        if name not in self.findings:
-            self.findings[name] = [self._create_error_msg(iid, location, stacktrace, msg)]
-        else:
-            self.findings[name].append(self._create_error_msg(iid, location, stacktrace, msg))
+        finding = self._create_error_msg(iid, location, stacktrace, msg)
+        if os.environ.get("DYLIN_EVIDENCE") == "1":
+            evidence = _test_name_from_stack()
+            project_root = os.environ.get("DYLIN_PROJECT_ROOT")
+            finding["evidence"] = (
+                _project_entry_from_stack(Path(project_root)) if evidence is None and project_root else evidence
+            )
+        self.findings.setdefault(name, []).append(finding)
 
     def get_result(self) -> Any:
         findings = self._format_issues(self.findings)

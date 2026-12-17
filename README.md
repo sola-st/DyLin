@@ -23,14 +23,14 @@ In direct mode, the default checker selection skips analyses whose optional depe
 
 The default runner requires Docker, a running Docker daemon, and network access to build its image. It builds the image from the installed DyLin source on Python 3.13-slim and installs the optional machine learning dependencies required by the selected built-in analyses. Custom analyses must install their own dependencies with `--setup`.
 
-To build the standalone image from a checkout and run it:
+To build the lightweight image for custom analyses and open a shell with your project mounted:
 
 ```bash
 docker build -t dylin .
-docker run --rm -it dylin bash
+docker run --rm -it -v "$PWD:/workspace" dylin bash
 ```
 
-Inside the container, use `dylin --direct` to analyze a project mounted into the container. The default Docker runner requires access to a Docker daemon.
+Inside the container, use `dylin --direct --analysis path/to/analysis.py` with the project and output options. Install any dependencies your analysis or target command needs with `--setup`.
 
 ## Analyze a project
 
@@ -51,6 +51,15 @@ dylin --direct --project-root /path/to/project --output-dir /tmp/dylin-results \
 ```
 
 Direct mode instruments files in the project directory itself. Run it on a disposable copy or a clean checkout that you can restore. It uses Bash and writes a fixed DynaPyt session file in `/tmp`, so concurrent runs can interfere with one another.
+
+Add `--evidence` before `--` in either mode to record what first triggered each finding. The JSON `evidence` field contains the full pytest node ID (including any parameter ID) or the qualified `unittest` test name. When no test is active, it contains the outermost project function on the stack, its absolute source path in the runner, and its argument values as Python `repr` strings. The arguments reflect the values in the frame when the finding occurs. If there is no project function on the stack, `evidence` contains the absolute path of the project's main script as a string, or `null` if no such script is on the stack.
+
+Run the evidence tests locally with the same command used by the dedicated GitHub Actions workflow:
+
+```bash
+python -m pip install -e '.[lite]' pytest
+bash scripts/test_evidence.sh
+```
 
 ### Select checkers and inspect results
 
@@ -83,12 +92,20 @@ All experiments (except the micro-benchmark run) run inside Docker containers.
 The scripts provided are self-contained, i.e. they build the required Docker container, and download the required repositories, source code, and data.
 
 ### RQ1: Effectiveness
-Run DyLin on the micro-benchmark:
+Run the micro-benchmark locally with the full test image:
+
+```bash
+docker build -f Dockerfile.test -t dylin-test .
+docker run --rm dylin-test
+```
+
+For a local Linux run, use a fresh virtual environment and install the CPU build of PyTorch first.
 ```bash
 python -m venv venv
 source venv/bin/activate
-pip install -r requirements-tests.txt
-pytest tests
+python -m pip install --index-url https://download.pytorch.org/whl/cpu torch
+python -m pip install -e '.[full]' -r test_requirements.txt
+python -m pytest tests
 ```
 
 Run DyLin on the GitHub repositories:

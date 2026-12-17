@@ -69,7 +69,7 @@ def _available_direct_analyses(checkers, default_selection):
     return "\n".join(available)
 
 
-def _build_entrypoint_script(tmp_output_dir, setup_cmd, run_command, coverage, quiet):
+def _build_entrypoint_script(tmp_output_dir, setup_cmd, run_command, coverage, quiet, evidence=False):
     coverage_env = f'export DYNAPYT_COVERAGE="{tmp_output_dir}"\n' if coverage else ""
     coverage_arg = f'--coverage_dir={tmp_output_dir}' if coverage else '--coverage_dir=""'
     run_output_redirect = "" if quiet else f" > {tmp_output_dir}/run_output.log 2>&1"
@@ -79,11 +79,13 @@ def _build_entrypoint_script(tmp_output_dir, setup_cmd, run_command, coverage, q
 export PYTHONUNBUFFERED=1
 cp -r /project_root /tmp/project
 cd /tmp/project
+export DYLIN_PROJECT_ROOT="$(pwd -P)"
 {setup_cmd}
 export PYTHONPATH="/analysis:$PYTHONPATH"
 python -m dynapyt.run_instrumentation --directory . --analysisFile /analysis/final_analysis.txt > {tmp_output_dir}/dynapyt_instrumentation.log 2>&1 || exit 1
 export DYNAPYT_SESSION_ID="1234-abcd"
 {coverage_env}cp /analysis/final_analysis.txt /tmp/dynapyt_analyses-1234-abcd.txt
+export DYLIN_EVIDENCE={int(evidence)}
 {run_command}{run_output_redirect}
 python -m dynapyt.post_run {coverage_arg} --output_dir={tmp_output_dir} > {tmp_output_dir}/dynapyt_post_run.log 2>&1
 if [ -f "{tmp_output_dir}/output.json" ]; then
@@ -94,7 +96,7 @@ fi
 
 def instrument_and_run_analysis(
     project_root, analysis_file, output_dir, setup_cmd, run_command, coverage=False, quiet=False, timeout=-1,
-    memory_limit=None
+    memory_limit=None, evidence=False
 ):
     """Docker-based DynaPyt instrumentation + run, with DyLin pre-installed in the container."""
     client = docker.from_env()
@@ -127,6 +129,7 @@ def instrument_and_run_analysis(
         run_command=run_command,
         coverage=coverage,
         quiet=quiet,
+        evidence=evidence,
     )
 
     try:
@@ -183,7 +186,7 @@ def instrument_and_run_analysis(
         pass
 
 
-def _build_direct_entrypoint_script(output_dir, analysis_dir, setup_cmd, run_command, coverage, quiet):
+def _build_direct_entrypoint_script(output_dir, analysis_dir, setup_cmd, run_command, coverage, quiet, evidence=False):
     coverage_env = f'export DYNAPYT_COVERAGE="{output_dir}"\n' if coverage else ""
     coverage_arg = f'--coverage_dir={output_dir}' if coverage else '--coverage_dir=""'
     run_output_redirect = "" if quiet else f" > {output_dir}/run_output.log 2>&1"
@@ -192,11 +195,13 @@ def _build_direct_entrypoint_script(output_dir, analysis_dir, setup_cmd, run_com
     return f"""\
 #!/bin/bash
 export PYTHONUNBUFFERED=1
+export DYLIN_PROJECT_ROOT="$(pwd -P)"
 {setup_line}\
 export PYTHONPATH="{analysis_dir}:$PYTHONPATH"
 "{sys.executable}" -m dynapyt.run_instrumentation --directory . --analysisFile "{analysis_dir}/final_analysis.txt" > "{output_dir}/dynapyt_instrumentation.log" 2>&1 || exit 1
 export DYNAPYT_SESSION_ID="1234-abcd"
 {coverage_env}cp "{analysis_dir}/final_analysis.txt" /tmp/dynapyt_analyses-1234-abcd.txt
+export DYLIN_EVIDENCE={int(evidence)}
 {run_command}{run_output_redirect}
 "{sys.executable}" -m dynapyt.post_run {coverage_arg} --output_dir="{output_dir}" > "{output_dir}/dynapyt_post_run.log" 2>&1
 if [ -f "{output_dir}/output.json" ]; then
@@ -207,7 +212,7 @@ fi
 
 def instrument_and_run_analysis_direct(
     project_root, analysis_file, output_dir, setup_cmd, run_command, coverage=False, quiet=False, timeout=-1,
-    memory_limit=None
+    memory_limit=None, evidence=False
 ):
     """Direct (non-Docker) DynaPyt instrumentation + run on the project directly."""
     project_root = Path(project_root).resolve()
@@ -239,6 +244,7 @@ def instrument_and_run_analysis_direct(
         run_command=run_command,
         coverage=coverage,
         quiet=quiet,
+        evidence=evidence,
     )
 
     try:
@@ -301,6 +307,11 @@ def main():
         "--coverage",
         action="store_true",
         help="Store coverage data in the same directory as the analysis output.",
+    )
+    parser.add_argument(
+        "--evidence",
+        action="store_true",
+        help="Record the full test name, first project function call, or main script path in each JSON finding.",
     )
     parser.add_argument(
         "--quiet",
@@ -417,6 +428,7 @@ def main():
             quiet=args.quiet,
             timeout=args.timeout,
             memory_limit=args.memory_limit,
+            evidence=args.evidence,
         )
     finally:
         if temp_dir_obj is not None:

@@ -1,0 +1,15 @@
+ARG PYTHON_VERSION=3.13
+FROM python:${PYTHON_VERSION}-slim
+
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends git gcc \
+    && rm -rf /var/lib/apt/lists/*
+
+WORKDIR /build
+COPY pyproject.toml README.md test_requirements.txt ./
+COPY src ./src
+RUN pip install --no-cache-dir --index-url https://download.pytorch.org/whl/cpu torch \
+    && pip install --no-cache-dir '.[full]' -r test_requirements.txt
+
+COPY tests ./tests
+CMD ["python", "-m", "pytest", "tests"]

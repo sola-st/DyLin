@@ -1,10 +1,10 @@
-To run DyLin on the microbenchmark you only need `python` installed.
+To run the DyLin microbenchmark on Linux, use Python and Git with a fresh virtual environment.
 ```
 python -m venv venv
 source venv/bin/activate
-pip install -r requirements.txt
-pip install -r requirements-tests.txt
-pytest tests
+python -m pip install --index-url https://download.pytorch.org/whl/cpu torch
+python -m pip install -e '.[full]' -r test_requirements.txt
+python -m pytest tests
 ```
 The output should show all tests passing (might have a few warnings about deprecation).
 

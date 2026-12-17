@@ -23,9 +23,8 @@ jobs:
 
             - name: Install dependencies
               run: |
-                pip install -r requirements.txt
-                pip install -r test_requirements.txt
-                pip install -e '.[full]'
+                python -m pip install --index-url https://download.pytorch.org/whl/cpu torch
+                python -m pip install -e '.[full]' -r test_requirements.txt
 
             - name: Run pytest
-              run: pytest tests
+              run: python -m pytest tests
